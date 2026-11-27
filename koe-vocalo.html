@@ -89,6 +89,29 @@ button,select,input{touch-action:manipulation}
 .impRow{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:2px dashed var(--soft)}
 .impRow .nm{flex:1;min-width:0}
 .impRow .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* かんたんモード */
+#modeBar{gap:12px}
+#modeBar button{font-size:17px}
+#easyUI .card{margin-bottom:12px}
+.easyLyricRow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.easyLyricRow label{font-weight:700;font-size:17px}
+#easyLyric{flex:1;min-width:220px;font-size:19px;padding:9px 12px}
+#easyLyricInfo{margin-top:8px;min-height:1.3em}
+.lenBtns{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.lenBtns .small{font-size:15px}
+#pitchGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0 10px}
+.pitchBtn{font-family:var(--logo);font-weight:400;font-size:30px;padding:20px 0;border-radius:18px;background:var(--soft)}
+.pitchBtn.high{background:var(--yellow)}
+#easyChips{display:flex;flex-wrap:wrap;gap:8px;min-height:60px;margin:8px 0 4px;align-items:flex-start}
+.chip{display:inline-flex;flex-direction:column;align-items:center;padding:5px 13px;border-radius:14px;line-height:1.15;box-shadow:2px 2px 0 var(--ink)}
+.chip .chipNote{font-size:11px;color:var(--sub);font-family:var(--num);font-weight:800}
+.chip .chipLyric{font-size:23px}
+.chip.ext{background:var(--soft)}
+.easyActions{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+#easyPlay{background:var(--pink);color:#fff;font-size:20px;min-width:160px;padding:13px 22px}
+#easyUndo,#easyClear{font-size:17px;padding:13px 18px}
+@media (max-width:600px){.pitchBtn{font-size:24px;padding:15px 0}}
 @media (max-width:820px){.vwrap{grid-template-columns:1fr}}
 @media (max-width:600px){
   .page{padding:10px}
@@ -160,6 +183,37 @@ button,select,input{touch-action:manipulation}
 
 <!-- ② 曲をつくる -->
 <section id="song" class="page">
+  <div class="card toolbar" id="modeBar">
+    <span class="small">つくりかた</span>
+    <button id="modeEasy" class="on">🌟 かんたん</button>
+    <button id="modePro">🎹 こだわり</button>
+    <span class="small">かんたん：ボタンをタップして うたをつくろう</span>
+  </div>
+  <div id="easyUI">
+    <div class="card">
+      <div class="easyLyricRow">
+        <label for="easyLyric">歌詞</label>
+        <input type="text" id="easyLyric" placeholder="れい：あおいそらに（ひらがな）">
+      </div>
+      <div class="small" id="easyLyricInfo"></div>
+    </div>
+    <div class="card">
+      <div class="lenBtns">
+        <span class="small">音の長さ</span>
+        <button id="lenLong" class="on">ながい</button>
+        <button id="lenShort">みじかい</button>
+      </div>
+      <div id="pitchGrid"></div>
+      <div class="small">いれた音（タップすると その音の歌詞を かえられます）</div>
+      <div id="easyChips"></div>
+      <div class="easyActions">
+        <button id="easyPlay">▶ さいせい</button>
+        <button id="easyUndo">↩ もどす</button>
+        <button id="easyClear" class="warn">🗑 さいしょから</button>
+      </div>
+    </div>
+  </div>
+  <div id="proUI" style="display:none">
   <div class="card toolbar">
     <button id="btnPlay">▶ さいせい</button>
     <button id="btnUndo">↩ もどす</button>
@@ -192,6 +246,7 @@ button,select,input{touch-action:manipulation}
     <span class="small" id="rollHelp">長おし（マウスはクリック）：音符をおく ／ 音符を長おし：けす ／ 指でなぞる：スクロール ／ 音符をドラッグ：うごかす ／ 右はし：長さ ／ 上の目もり：再生する場所</span>
   </div>
   <div id="rollWrap"><div id="rollSpace"><canvas id="roll"></canvas><div id="playLine"></div></div></div>
+  </div><!-- /proUI -->
   <div id="songMsg" class="msg"></div>
   <div class="row">
     <button id="btnSaveSong">💾 曲を保存</button>
@@ -1541,6 +1596,147 @@ $('fileImport').onchange = async e => {
 };
 $('impCancel').onclick = () => { $('importDlg').hidden = true; };
 $('impOk').onclick = applyImport;
+
+
+// ---------- かんたんモード ----------
+// 音符は こだわりモードと 同じ { s, l, p, lyric } を そのまま PJ.tracks.vocal に入れる。
+// 長さは16分音符単位：ながい = 4（4分音符）、みじかい = 2（8分音符）。
+// 「ー」は 既存エンジンの仕様どおり lyric:'ー' の音符にし、再生時に前の母音をのばす。
+const EASY_NOTES = [
+  { p: 60, label: 'ド' }, { p: 62, label: 'レ' }, { p: 64, label: 'ミ' }, { p: 65, label: 'ファ' },
+  { p: 67, label: 'ソ' }, { p: 69, label: 'ラ' }, { p: 71, label: 'シ' }, { p: 72, label: 'ド', high: true }
+];
+const EASY_LEN = { long: 4, short: 2 };
+const SOLFEGE = ['ド', 'ド♯', 'レ', 'レ♯', 'ミ', 'ファ', 'ファ♯', 'ソ', 'ソ♯', 'ラ', 'ラ♯', 'シ'];
+const solfegeOf = p => SOLFEGE[((p % 12) + 12) % 12];
+let easyLen = 'long';
+let easyMorae = [], easyIdx = 0;   // 歌詞のモーラ列と、つぎに使う位置
+let easyAdded = [];                // かんたんで足した音 { n, mora }（もどす用）
+const sortedVocal = () => [...PJ.tracks.vocal].sort((a, b) => a.s - b.s);
+
+function easySyncLyrics(realign){
+  easyMorae = toMorae($('easyLyric').value);
+  if (realign) easyIdx = Math.min(PJ.tracks.vocal.length, easyMorae.length);
+  updateEasyLyricInfo();
+}
+function updateEasyLyricInfo(){
+  const el = $('easyLyricInfo'); if (!el) return;
+  if (!easyMorae.length){ el.textContent = '歌詞を入れると、音をタップするたびに 1音ずつ ついていきます'; return; }
+  const done = easyMorae.slice(0, easyIdx).join(' '), rest = easyMorae.slice(easyIdx).join(' ');
+  el.textContent = (done ? 'いれた歌詞：' + done + '　' : '') +
+    (rest ? 'つぎの音からは：' + rest : '歌詞は ぜんぶ入りました（この先の音は「ら」で歌います）');
+}
+function renderEasyChips(){
+  const box = $('easyChips'); if (!box) return;
+  box.innerHTML = '';
+  const v = sortedVocal();
+  if (!v.length){
+    const s = document.createElement('span'); s.className = 'small';
+    s.textContent = 'まだ音がありません。上のボタンをタップしてね';
+    box.appendChild(s); return;
+  }
+  v.forEach(n => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (n.lyric === 'ー' ? ' ext' : '');
+    const cn = document.createElement('span'); cn.className = 'chipNote';
+    cn.textContent = solfegeOf(n.p) + (n.p >= 72 ? '↑' : n.p < 60 ? '↓' : '');
+    const cl = document.createElement('span'); cl.className = 'chipLyric';
+    cl.textContent = n.lyric || 'ら';
+    b.appendChild(cn); b.appendChild(cl);
+    b.onclick = () => { editLyric(n); renderEasyChips(); easySyncLyrics(false); updateEasyLyricInfo(); };
+    box.appendChild(b);
+  });
+}
+function easyAdd(p){
+  const len = EASY_LEN[easyLen];
+  const end = PJ.tracks.vocal.reduce((m, n) => Math.max(m, n.s + n.l), 0);
+  if (end >= 256 * 16){ setSongMsg('小節がいっぱいです'); return; }
+  while (end + len > ticks() && PJ.bars < 256) PJ.bars++;
+  $('bars').value = PJ.bars;
+  pushUndo(snapTracks());
+  const mora = easyIdx < easyMorae.length ? easyMorae[easyIdx] : null;
+  const n = { s: end, l: Math.min(len, ticks() - end), p, lyric: mora || 'ら' };
+  PJ.tracks.vocal.push(n);
+  easyAdded.push({ n, mora: !!mora });
+  if (mora) easyIdx++;
+  sel = n;
+  saveLocal(); drawRoll();
+  previewNote('vocal', p, n);
+  if (navigator.vibrate) try { navigator.vibrate(10); } catch (e) {}
+  renderEasyChips(); updateEasyLyricInfo();
+}
+function easyUndo(){
+  while (easyAdded.length){
+    const rec = easyAdded.pop();
+    const i = PJ.tracks.vocal.indexOf(rec.n);
+    if (i < 0) continue;   // こだわり側で消された音は とばす
+    pushUndo(snapTracks());
+    PJ.tracks.vocal.splice(i, 1);
+    if (sel === rec.n) sel = null;
+    if (rec.mora) easyIdx = Math.max(0, easyIdx - 1);
+    saveLocal(); drawRoll(); renderEasyChips(); updateEasyLyricInfo();
+    return;
+  }
+  const v = sortedVocal(); if (!v.length) return;
+  const last = v[v.length - 1];
+  pushUndo(snapTracks());
+  PJ.tracks.vocal.splice(PJ.tracks.vocal.indexOf(last), 1);
+  if (sel === last) sel = null;
+  easyIdx = Math.min(easyIdx, PJ.tracks.vocal.length);
+  saveLocal(); drawRoll(); renderEasyChips(); updateEasyLyricInfo();
+}
+function easyClear(){
+  if (!PJ.tracks.vocal.length) return;
+  if (!confirm('うたの音符を ぜんぶけしますか？（こだわりモードの「↩ もどす」でもどせます）')) return;
+  pushUndo(snapTracks());
+  PJ.tracks.vocal = []; sel = null; easyAdded = []; easyIdx = 0;
+  saveLocal(); drawRoll(); renderEasyChips(); updateEasyLyricInfo();
+}
+function setEasyLen(k){
+  easyLen = k;
+  $('lenLong').classList.toggle('on', k === 'long');
+  $('lenShort').classList.toggle('on', k === 'short');
+}
+function setEasyMode(on){
+  $('easyUI').style.display = on ? '' : 'none';
+  $('proUI').style.display = on ? 'none' : '';
+  $('modeEasy').classList.toggle('on', on);
+  $('modePro').classList.toggle('on', !on);
+  if (on){ easySyncLyrics(true); renderEasyChips(); }
+  else { sizeRoll(); drawRoll(); }
+}
+// 曲の読み込み・サンプル・インポートのあと、かんたん側も合わせる
+function easyOnProjectChanged(){
+  easyAdded = [];
+  $('easyLyric').value = PJ.lyric || '';
+  easySyncLyrics(true);
+  renderEasyChips();
+}
+const _applyProjectToUI = applyProjectToUI;
+applyProjectToUI = function(){ _applyProjectToUI(); easyOnProjectChanged(); };
+const _undo = undo;
+undo = function(){ _undo(); easyAdded = easyAdded.filter(r => PJ.tracks.vocal.includes(r.n)); easySyncLyrics(true); renderEasyChips(); };
+const _stopPlay = stopPlay;
+stopPlay = function(){ _stopPlay(); const ep = $('easyPlay'); if (ep) ep.textContent = '▶ さいせい'; };
+
+(function buildEasyUI(){
+  const pg = $('pitchGrid');
+  EASY_NOTES.forEach(en => {
+    const b = document.createElement('button');
+    b.className = 'pitchBtn' + (en.high ? ' high' : '');
+    b.textContent = en.label;
+    b.onclick = () => easyAdd(en.p);
+    pg.appendChild(b);
+  });
+  $('lenLong').onclick = () => setEasyLen('long');
+  $('lenShort').onclick = () => setEasyLen('short');
+  $('modeEasy').onclick = () => setEasyMode(true);
+  $('modePro').onclick = () => setEasyMode(false);
+  $('easyPlay').onclick = async () => { await togglePlay(); $('easyPlay').textContent = playing ? '■ とめる' : '▶ さいせい'; };
+  $('easyUndo').onclick = easyUndo;
+  $('easyClear').onclick = easyClear;
+  $('easyLyric').oninput = e => { PJ.lyric = e.target.value; saveLocal(); easySyncLyrics(true); };
+})();
 
 // ---------- はじめ ----------
 (async function init(){
